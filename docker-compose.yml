@@ -1,0 +1,109 @@
+services:
+  monitoring-mongo:
+    image: mongo:7.0
+    container_name: swarmdev-monitoring-mongo
+    restart: unless-stopped
+    ports:
+      - "27018:27017"
+    volumes:
+      - monitoring-mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - swarmdev-monitoring-net
+
+  monitoring-redis:
+    image: redis:7-alpine
+    container_name: swarmdev-monitoring-redis
+    restart: unless-stopped
+    ports:
+      - "6380:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - monitoring-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - swarmdev-monitoring-net
+
+  monitoring-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: swarmdev-monitoring-api
+    restart: unless-stopped
+    ports:
+      - "3003:3003"
+    environment:
+      - NODE_ENV=development
+      - SERVICE_MODE=api
+      - PORT=3003
+      - HOST=0.0.0.0
+      - MONGODB_URI=mongodb://monitoring-mongo:27017/swarmdev_monitoring
+      - MONGODB_DB_NAME=swarmdev_monitoring
+      - REDIS_HOST=monitoring-redis
+      - REDIS_PORT=6379
+      - REDIS_QUEUE_PREFIX=swarmdev
+      - MONITORING_SERVICE_AUTH_SECRET=${MONITORING_SERVICE_AUTH_SECRET:-dev-monitoring-secret-key-12345}
+      - BFF_SERVICE_TOKEN=${BFF_SERVICE_TOKEN:-swarmdev_bff_internal_token_secret}
+      - DEV_AUTH_MOCK_MODE=${DEV_AUTH_MOCK_MODE:-false}
+      - HEARTBEAT_TIMEOUT_SECONDS=${HEARTBEAT_TIMEOUT_SECONDS:-45}
+      - REALTIME_TRANSPORT=sse
+      - CORE_STATUS_SYNC_ENABLED=${CORE_STATUS_SYNC_ENABLED:-false}
+      - CORE_BACKEND_URL=${CORE_BACKEND_URL:-http://127.0.0.1:3000}
+      - CORE_MONITORING_SERVICE_TOKEN=${CORE_MONITORING_SERVICE_TOKEN:-swarmdev_monitoring_internal_token_secret}
+      - LOG_LEVEL=info
+    depends_on:
+      monitoring-mongo:
+        condition: service_healthy
+      monitoring-redis:
+        condition: service_healthy
+    networks:
+      - swarmdev-monitoring-net
+
+  monitoring-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: swarmdev-monitoring-worker
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=development
+      - SERVICE_MODE=worker
+      - MONGODB_URI=mongodb://monitoring-mongo:27017/swarmdev_monitoring
+      - MONGODB_DB_NAME=swarmdev_monitoring
+      - REDIS_HOST=monitoring-redis
+      - REDIS_PORT=6379
+      - REDIS_QUEUE_PREFIX=swarmdev
+      - MONITORING_SERVICE_AUTH_SECRET=${MONITORING_SERVICE_AUTH_SECRET:-dev-monitoring-secret-key-12345}
+      - HEARTBEAT_TIMEOUT_SECONDS=${HEARTBEAT_TIMEOUT_SECONDS:-45}
+      - HEARTBEAT_CHECK_INTERVAL_MS=${HEARTBEAT_CHECK_INTERVAL_MS:-15000}
+      - REALTIME_TRANSPORT=sse
+      - CORE_STATUS_SYNC_ENABLED=${CORE_STATUS_SYNC_ENABLED:-false}
+      - CORE_BACKEND_URL=${CORE_BACKEND_URL:-http://127.0.0.1:3000}
+      - CORE_MONITORING_SERVICE_TOKEN=${CORE_MONITORING_SERVICE_TOKEN:-swarmdev_monitoring_internal_token_secret}
+      - LOG_LEVEL=info
+    depends_on:
+      monitoring-mongo:
+        condition: service_healthy
+      monitoring-redis:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    networks:
+      - swarmdev-monitoring-net
+
+volumes:
+  monitoring-mongo-data:
+  monitoring-redis-data:
+
+networks:
+  swarmdev-monitoring-net:
+    driver: bridge
